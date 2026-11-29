@@ -314,23 +314,15 @@ F = auto
 
 ```text
 A = forced 1.0  x 1.0
-B = auto   0.33 x 0.5
-C = auto   0.33 x 0.5
-D = auto   0.33 x 0.5
+B = auto   0.33 x 0.33
+C = auto   0.33 x 0.33
+D = auto   0.33 x 0.33
 E = auto   0.33 x 0.5
-F = auto   0.33 x 0.66
+F = auto   0.33 x 0.5
 ```
 
-```text
-+----------+----+----+----+
-|          | B  | D  | F  |
-|    A     +----+----+    |
-|          | C  | E  |----|
-+----------+----+----+----+
-```
-
-This case verifies that a forced fullscreen window can coexist with a dense auto
-layout after it, without the solver shrinking the forced window.
+The forced fullscreen window and the two narrower auto columns occupy 1.66
+viewport widths. A third auto column would add scrolling, so it cannot win.
 
 ### Example B.4
 

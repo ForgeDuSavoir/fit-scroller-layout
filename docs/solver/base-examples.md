@@ -407,20 +407,15 @@ E = auto
 #### Expected Result
 
 ```text
-A = auto 0.33 x 0.5
-B = auto 0.33 x 0.5
-C = auto 0.33 x 0.5
-D = auto 0.33 x 0.5
-E = auto 0.33 x 0.66
+A = auto 0.5 x 0.33
+B = auto 0.5 x 0.33
+C = auto 0.5 x 0.33
+D = auto 0.5 x 0.5
+E = auto 0.5 x 0.5
 ```
 
-```text
-+-----+-----+-----+
-|  A  |  C  |  E  |
-+-----+-----+     |
-|  B  |  D  |-----+
-+-----+-----+
-```
+Two half-width columns fit without scrolling and cover more of the viewport
+than three narrower columns with one partly empty.
 
 ### Example 3.5
 

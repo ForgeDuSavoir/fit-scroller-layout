@@ -915,18 +915,26 @@ overflow = max(0, workspace_extent - 1)
 
 Smaller overflow is always better.
 
-A candidate with no scroll always beats a candidate that scrolls.
+A candidate with no scroll always beats a candidate that scrolls. Before
+pruning partial layouts, the solver computes the minimum extent of each suffix
+using valid columns. It then retains only prefixes that can be completed within
+one viewport, or within the globally minimum extent when scrolling is required.
+Among minimum-extent layouts, better average cross-axis fill wins before the
+remaining tie-breakers.
 
 This rule applies after forced dimensions have been preserved. A candidate that
 reduces scroll by changing a forced dimension is invalid and must never be
-ranked.
+ranked. Fullscreen forced windows do not add a separate fill objective for the
+groups on either side of them.
 
 ### 3. No-Scroll Viewport Use
 
 When comparing candidates with `overflow = 0`, do not minimize
 `workspace_extent` blindly.
 
-The solver should prefer candidates that use the viewport effectively.
+The solver first prefers candidates that cover more of the viewport with tiles
+(with the existing rounding tolerance for dimensions such as `0.33`). It uses
+the following fill criteria to break ties.
 
 Viewport use has two components:
 

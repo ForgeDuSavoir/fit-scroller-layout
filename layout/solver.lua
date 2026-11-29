@@ -151,65 +151,6 @@ local function adjacent_forced_split_count(candidate, input)
     return count
 end
 
-local function is_fullscreen_forced_column(candidate, input, column)
-    if column.start_index ~= column.end_index then
-        return false
-    end
-
-    local target = input.targets[column.start_index]
-    local forced = forced_dimension_for_target(input, target)
-    if not forced then
-        return false
-    end
-
-    local canonical = canonical_dimension(forced, input.config.scroll_direction)
-    return canonical.w >= 1 - 0.0000001 and canonical.h >= 1 - 0.0000001
-end
-
-local function fullscreen_forced_group_metrics(candidate, input)
-    local has_fullscreen_anchor = false
-    local group_count = 0
-    local group_extent = 0
-    local group_overflow = 0
-    local group_fill_gap = 0
-    local group_target_count = 0
-    local has_two_target_group = false
-
-    local function flush_group()
-        if group_extent > 0 then
-            group_count = group_count + 1
-            has_two_target_group = has_two_target_group or group_target_count == 2
-            group_overflow = group_overflow + math.max(0, group_extent - 1)
-            if group_extent <= 1 + 0.0000001 then
-                group_fill_gap = group_fill_gap + (1 - fill_value(math.min(group_extent, 1)))
-            end
-            group_extent = 0
-            group_target_count = 0
-        end
-    end
-
-    for _, column in ipairs(candidate.columns or {}) do
-        if is_fullscreen_forced_column(candidate, input, column) then
-            has_fullscreen_anchor = true
-            flush_group()
-        else
-            group_extent = group_extent + column.pattern.scroll_size
-            group_target_count = group_target_count + column.end_index - column.start_index + 1
-        end
-    end
-    flush_group()
-
-    if not has_fullscreen_anchor then
-        return 0, 0, 0
-    end
-
-    if group_count > 1 or has_two_target_group or #input.targets == 2 then
-        group_fill_gap = 0
-    end
-
-    return group_overflow, group_fill_gap, group_count
-end
-
 local function rank_candidate(candidate, input)
     local min_area = nil
     local max_area = nil
@@ -244,11 +185,9 @@ local function rank_candidate(candidate, input)
     local scroll_fill = fill_value(math.min(candidate.workspace_extent, 1))
     local average_cross_fill = column_count > 0 and total_cross_fill / column_count or 0
     local average_scroll_size = column_count > 0 and scroll_fill / column_count or 0
-    local group_overflow, group_fill_gap = fullscreen_forced_group_metrics(candidate, input)
-
     candidate.ranking = {
-        fullscreen_group_overflow = group_overflow,
-        fullscreen_group_fill_gap = group_fill_gap,
+        scrolls = overflow > 0.0000001,
+        covered_area_gap = 1 - fill_value(total_area),
         overflow = overflow,
         scroll_fill_gap = 1 - scroll_fill,
         uniform_full_cross = is_uniform_full_cross(candidate, input) and 0 or 1,
@@ -273,10 +212,21 @@ local function compare_number(a, b)
 end
 
 local function compare_candidates(a, b)
+    if a.ranking.scrolls ~= b.ranking.scrolls then
+        return not a.ranking.scrolls
+    end
+
+    if a.ranking.scrolls then
+        local shorter = compare_number(a.ranking.workspace_extent, b.ranking.workspace_extent)
+        if shorter ~= nil then return shorter end
+        local fuller = compare_number(a.ranking.average_cross_fill_gap, b.ranking.average_cross_fill_gap)
+        if fuller ~= nil then return fuller end
+    else
+        local fuller = compare_number(a.ranking.covered_area_gap, b.ranking.covered_area_gap)
+        if fuller ~= nil then return fuller end
+    end
+
     local fields = {
-        "fullscreen_group_overflow",
-        "fullscreen_group_fill_gap",
-        "overflow",
         "scroll_fill_gap",
         "uniform_full_cross",
         "large_cross_fill_gap",
@@ -327,14 +277,6 @@ local function canonical_dimension_items(config)
     end)
 
     return items
-end
-
-local function smallest_scroll_size(items)
-    local size = nil
-    for _, item in ipairs(items) do
-        size = size and math.min(size, item.scroll_size) or item.scroll_size
-    end
-    return size or 1
 end
 
 local function append_unique_number(values, value)
@@ -456,12 +398,18 @@ local function compare_partial_states(a, b)
     return a.key < b.key
 end
 
-local function prune_partial_states(states, limit)
+local function prune_partial_states(states, limit, fits_viewport)
     if #states <= limit then
         return
     end
 
-    table.sort(states, compare_partial_states)
+    table.sort(states, function(a, b)
+        if fits_viewport then
+            local fuller = compare_number(1 - a.covered_area, 1 - b.covered_area)
+            if fuller ~= nil then return fuller end
+        end
+        return compare_partial_states(a, b)
+    end)
     for index = #states, limit + 1, -1 do
         states[index] = nil
     end
@@ -487,6 +435,7 @@ local function extend_partial_state(state, column)
     return {
         columns = columns,
         extent = state.extent + column.pattern.scroll_size,
+        covered_area = state.covered_area + pattern_area(column.pattern),
         column_count = state.column_count + 1,
         total_cross_fill = state.total_cross_fill + math.min(cross_fill, 1),
         full_columns = full_columns,
@@ -710,16 +659,6 @@ function M.generate_candidates(input)
     end
 
     local max_states_per_index = 32
-    local min_scroll_size = smallest_scroll_size(items)
-    local required_extent = 0
-    for _, target in ipairs(input.targets) do
-        local forced, forced_err = forced_item_for_target(input, target, items_by_key)
-        if forced_err then
-            return nil, forced_err
-        end
-        required_extent = required_extent + (forced and forced.scroll_size or min_scroll_size)
-    end
-    local max_extent = math.max(3, required_extent)
     local pattern_cache = {}
 
     local function patterns_for(start_index, end_index)
@@ -737,11 +676,33 @@ function M.generate_candidates(input)
         return patterns, patterns_err
     end
 
+    -- Each valid column is an edge to the index after its last window.
+    -- Compute the shortest remaining extent before pruning any candidates.
+    local last_index = #input.targets + 1
+    local min_remaining = { [last_index] = 0 }
+    for start_index = last_index - 1, 1, -1 do
+        local minimum = math.huge
+        for end_index = start_index, last_index - 1 do
+            local patterns, patterns_err = patterns_for(start_index, end_index)
+            if not patterns then return nil, patterns_err end
+            for _, pattern in ipairs(patterns) do
+                minimum = math.min(minimum, pattern.scroll_size + min_remaining[end_index + 1])
+            end
+        end
+        min_remaining[start_index] = minimum
+    end
+    if min_remaining[1] == math.huge then
+        return nil, "no layout candidates generated"
+    end
+    local fits_viewport = min_remaining[1] <= 1 + 0.0000001
+    local max_extent = fits_viewport and 1 or min_remaining[1]
+
     local states_by_index = {
         [1] = {
             {
                 columns = {},
                 extent = 0,
+                covered_area = 0,
                 column_count = 0,
                 total_cross_fill = 0,
                 full_columns = 0,
@@ -755,7 +716,7 @@ function M.generate_candidates(input)
 
     for start_index = 1, #input.targets do
         local states = states_by_index[start_index] or {}
-        prune_partial_states(states, max_states_per_index)
+        prune_partial_states(states, max_states_per_index, fits_viewport)
 
         for _, state in ipairs(states) do
             for end_index = #input.targets, start_index, -1 do
@@ -766,8 +727,8 @@ function M.generate_candidates(input)
 
                 for _, pattern in ipairs(patterns) do
                     local next_extent = state.extent + pattern.scroll_size
-                    if next_extent <= max_extent + 0.0000001 then
-                        local next_index = end_index + 1
+                    local next_index = end_index + 1
+                    if next_extent + min_remaining[next_index] <= max_extent + 0.0000001 then
                         local next_states = states_by_index[next_index]
                         if not next_states then
                             next_states = {}
@@ -781,7 +742,7 @@ function M.generate_candidates(input)
                         }))
 
                         if #next_states > max_states_per_index * 2 then
-                            prune_partial_states(next_states, max_states_per_index)
+                            prune_partial_states(next_states, max_states_per_index, fits_viewport)
                         end
                     end
                 end
@@ -790,7 +751,7 @@ function M.generate_candidates(input)
     end
 
     local complete_states = states_by_index[#input.targets + 1] or {}
-    prune_partial_states(complete_states, max_states_per_index)
+    prune_partial_states(complete_states, max_states_per_index, fits_viewport)
 
     for _, state in ipairs(complete_states) do
         local candidate = build_candidate_from_columns(input, state.columns)

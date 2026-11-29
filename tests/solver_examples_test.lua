@@ -155,14 +155,15 @@ local BASE_EXAMPLES = {
         },
     },
     {
-        name = "base 3.4",
+        name = "base 3.4 fills the viewport with two columns when possible",
         dimensions = CONFIG_3,
+        extent = 1,
         windows = {
-            { id = "A", expected = "0.33x0.5" },
-            { id = "B", expected = "0.33x0.5" },
-            { id = "C", expected = "0.33x0.5" },
-            { id = "D", expected = "0.33x0.5" },
-            { id = "E", expected = "0.33x0.66" },
+            { id = "A", expected = "0.5x0.33" },
+            { id = "B", expected = "0.5x0.33" },
+            { id = "C", expected = "0.5x0.33" },
+            { id = "D", expected = "0.5x0.5" },
+            { id = "E", expected = "0.5x0.5" },
         },
     },
     {
@@ -283,15 +284,16 @@ local FORCED_EXAMPLES = {
         },
     },
     {
-        name = "forced B.3",
+        name = "forced B.3 minimizes scrolling even when more generous sizes are available",
         dimensions = CONFIG_3,
+        extent = 1.66,
         windows = {
             { id = "A", forced = "1.0x1.0", expected = "1.0x1.0" },
-            { id = "B", expected = "0.33x0.5" },
-            { id = "C", expected = "0.33x0.5" },
-            { id = "D", expected = "0.33x0.5" },
+            { id = "B", expected = "0.33x0.33" },
+            { id = "C", expected = "0.33x0.33" },
+            { id = "D", expected = "0.33x0.33" },
             { id = "E", expected = "0.33x0.5" },
-            { id = "F", expected = "0.33x0.66" },
+            { id = "F", expected = "0.33x0.5" },
         },
     },
     {
@@ -346,6 +348,25 @@ local FORCED_EXAMPLES = {
         windows = {
             { id = "A", expected = "0.5x1.0" },
             { id = "B", forced = "1.0x1.0", expected = "1.0x1.0" },
+        },
+    },
+    {
+        name = "two trailing forced fullscreen windows do not expand an auto singleton",
+        dimensions = CONFIG_1,
+        extent = 2.5,
+        windows = {
+            { id = "A", expected = "0.5x1.0" },
+            { id = "B", forced = "1.0x1.0", expected = "1.0x1.0" },
+            { id = "C", forced = "1.0x1.0", expected = "1.0x1.0" },
+        },
+    },
+    {
+        name = "auto window fills spare space next to a forced half window without scrolling",
+        dimensions = { { 1, 1 }, { 0.5, 1 }, { 0.25, 1 } },
+        extent = 1,
+        windows = {
+            { id = "A", expected = "0.5x1.0" },
+            { id = "B", forced = "0.5x1.0", expected = "0.5x1.0" },
         },
     },
     {
@@ -447,6 +468,9 @@ local function assert_example(example)
     assert_true(result.ok, example.name .. " solve failed: " .. tostring(result.error))
 
     local layout = result.layout
+    if example.extent then
+        assert_nearly_equal(layout.workspace_extent, example.extent, example.name .. " workspace extent")
+    end
     for _, window in ipairs(example.windows) do
         local dimension = layout.dimensions_by_id[window.id]
         assert_true(dimension ~= nil, example.name .. " missing dimension " .. window.id)
