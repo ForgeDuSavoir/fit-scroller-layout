@@ -603,6 +603,42 @@ local function test_adapter_center_windows_is_not_solver_signature()
     assert_eq(adapter._config_signature(centered), adapter._config_signature(uncentered), "centering is not solver signature")
 end
 
+local function test_order_move_updates_rendered_positions()
+    local cases = {
+        { index = 2, command = "move previous", expected = "B,A,C,D,E" },
+        { index = 2, command = "move next", expected = "A,C,B,D,E" },
+        { index = 4, command = "move previous", expected = "A,B,D,C,E" },
+        { index = 4, command = "move next", expected = "A,B,C,E,D" },
+    }
+    for _, case in ipairs(cases) do
+        local adapter = load_adapter()
+        local targets = {}
+        for i, id in ipairs({ "A", "B", "C", "D", "E" }) do
+            targets[i] = placed_target(id, "order-move", i == case.index)
+        end
+        local ctx = { targets = targets, area = { x = 0, y = 0, w = 1000, h = 1000 } }
+        assert_eq(adapter.recalculate(ctx), nil, "initial order layout")
+
+        local function rendered_order()
+            local sorted = { table.unpack(targets) }
+            table.sort(sorted, function(a, b)
+                if a.last_rect.x ~= b.last_rect.x then return a.last_rect.x < b.last_rect.x end
+                return a.last_rect.y < b.last_rect.y
+            end)
+            local ids = {}
+            for i, target in ipairs(sorted) do ids[i] = target.window.stable_id end
+            return table.concat(ids, ",")
+        end
+
+        assert_eq(rendered_order(), "A,B,C,D,E", "initial rendered order")
+        local label = case.command .. " from index " .. case.index
+        assert_eq(adapter.layout_msg(ctx, case.command), true, label)
+        assert_eq(rendered_order(), case.expected, label .. " places tiles in updated order")
+        assert_eq(adapter.recalculate(ctx), nil, label .. " follow-up recalc")
+        assert_eq(rendered_order(), case.expected, label .. " keeps the new positions")
+    end
+end
+
 local function drag_fixture(priority)
     local adapter = load_adapter()
     adapter._config.raw_config.default.placement_priority = priority or "order"
@@ -736,6 +772,7 @@ end
 return {
     name = "hyprland_adapter",
     tests = {
+        test_order_move_updates_rendered_positions,
         test_drag_captures_non_focused_target_before_sync,
         test_drag_can_move_first_tile_to_last,
         test_drag_retries_failed_placement_with_original_point,

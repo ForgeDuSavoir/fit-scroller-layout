@@ -693,9 +693,16 @@ local function solve_workspace(workspace)
         })
     end
 
+    -- A move command may have changed the logical order since target sync.
+    local by_id = descriptors_by_id(workspace.targets)
+    local ordered_targets = {}
+    for index, id in ipairs(workspace.state.order) do
+        ordered_targets[index] = by_id[id]
+    end
+
     return solver.solve({
         config = workspace.config,
-        targets = workspace.targets,
+        targets = ordered_targets,
         dimension_mode_by_id = workspace.state.dimension_mode_by_id,
     })
 end
